@@ -254,7 +254,7 @@ case'double':return'<g transform="translate(18 -8) scale(.62)">'+strain('hawthor
 case'dirty':return`<g transform="translate(2 -30) rotate(38 50 65) scale(.7)">${vessel('shaker',{solid:1})}</g><g transform="translate(38 52) scale(.6)">${vessel('rocks',{fill:'#f8d64c',ice:'cubed'})}</g>`}}
 const iceIcon=x=>x==='none'?vessel('coupe',{fill:'#ffb4a0'}):vessel('rocks',{fill:'#cdeefa',ice:x});
 /* ---------- State and saving ---------- */
-const BY=Object.fromEntries(D.map(d=>[d.id,d])),POOL=5,KEY='first-pour-v1',$=s=>document.querySelector(s);
+const BY=Object.fromEntries(D.map(d=>[d.id,d])),POOL=5,REST=40,RESTMAX=320,KEY='first-pour-v1',$=s=>document.querySelector(s);
 const fresh=(e=0)=>({epoch:e,q:0,right:0,d:{},cur:null});
 let S=fresh(),view='home',result=null,sheet=null,ref=null,syncNote='';
 const valid=x=>x&&typeof x==='object'&&typeof x.q==='number'&&x.d&&typeof x.d==='object';
@@ -266,21 +266,24 @@ async function push(){if(!ref)return;if(pushing){again=true;return}pushing=true;
   if(valid(r)&&newer(r,S))adopt(r);else if(S.q||S.epoch)await ref.set({json:JSON.stringify({...S,cur:null})});syncNote='Progress saved to your Claude account.'}
  catch(e){syncNote='Saved on this phone. Account sync will retry after your next drink.'}
  pushing=false;if(again){again=false;push()}}
-function adopt(r){if(!valid(r)||!newer(r,S))return;if(view==='make'||view==='result')return void(adopt.wait=r);S={...r,cur:null};save();render()}
+function adopt(r){if(!valid(r)||!newer(r,S))return;if(view==='make'||view==='result')return void(adopt.wait=r);S=rest({...r,cur:null});save();render()}
 
 /* ---------- Rotation ----------
    At most five drinks are in learning. A drink is mastered after two unaided correct pours in a row,
-   and only then does a new one join. Learning drinks return 4 to 8 orders later. */
+   and only then does a new one join. Learning drinks return 4 to 8 orders later.
+   A mastered drink rests for REST orders, doubling with each correct review. It is only used sooner
+   when too few drinks are in learning to fill the queue. */
+function rest(s){for(const p of Object.values(s.d))if(p.m&&p.iv<REST){p.iv=REST;p.due=p.last+REST}return s}
 const learning=()=>D.filter(d=>S.d[d.id]&&!S.d[d.id].m),mastered=()=>D.filter(d=>S.d[d.id]?.m);
 function pick(){const q=S.q+1,st=d=>S.d[d.id],L=learning(),M=mastered(),gap=d=>q-st(d).last;
  const due=L.filter(d=>st(d).due<=q).sort((a,b)=>st(a).due-st(b).due);if(due[0])return due[0];
  const rev=M.filter(d=>st(d).due<=q).sort((a,b)=>st(a).due-st(b).due);if(rev[0])return rev[0];
  if(L.length<POOL){const n=D.find(d=>!st(d));if(n)return n}
  const old=a=>a.filter(d=>gap(d)>=4).sort((a,b)=>st(a).last-st(b).last)[0];
- return old(M)||L.filter(d=>gap(d)>=4).sort((a,b)=>st(a).due-st(b).due)[0]||[...L,...M].sort((a,b)=>st(a).last-st(b).last)[0]}
+ return L.filter(d=>gap(d)>=4).sort((a,b)=>st(a).due-st(b).due)[0]||old(M)||[...L,...M].sort((a,b)=>st(a).last-st(b).last)[0]}
 function record(id,ok){const q=++S.q,p=S.d[id]||{k:0,m:0,iv:0,ok:0,no:0};p.last=q;if(ok){S.right++;p.ok++;p.k++}else{p.no++;p.k=0;p.m=0;p.iv=0}
  const was=p.m;if(p.k>=2)p.m=1;
- if(p.m){p.iv=was?Math.min(120,p.iv*2):12;p.due=q+p.iv}
+ if(p.m){p.iv=was?Math.min(RESTMAX,p.iv*2):REST;p.due=q+p.iv}
  else{const taken=new Set(D.filter(d=>d.id!==id&&S.d[d.id]&&!S.d[d.id].m).map(d=>S.d[d.id].due)),free=[4,5,6,7,8].filter(n=>!taken.has(q+n));p.due=q+(free.length?free[Math.floor(Math.random()*free.length)]:8)}
  S.d[id]=p;S.cur=null;save(true);return{now:p.m&&!was,p}}
 
@@ -321,7 +324,7 @@ const Q=['Which glass?','Where do you make it?','What goes in?','How do you mix 
 const AMTS={ml:[7.5,15,30,60],n:[1,2,3,4,6,8]},MORE=[5,10,20,22.5,25,40,45,50,75,90,120,150];
 const fill=c=>c.sel={g:'',c:null,s:'',ing:[],m:'',t:'',w:'',egg:0,st:'',ice:'',ga:[]};
 const menu0=()=>({cat:'',sub:'',ing:'',other:0,x:45});
-function start(){if(adopt.wait){if(newer(adopt.wait,S))S={...adopt.wait,cur:null};adopt.wait=null}
+function start(){if(adopt.wait){if(newer(adopt.wait,S))S=rest({...adopt.wait,cur:null});adopt.wait=null}
  if(!S.cur||!BY[S.cur.id]){S.cur={id:pick().id,step:0,guided:false,menu:menu0(),no:(S.q%40)+1};fill(S.cur)}view='make';result=null;save();render()}
 function done(c){const s=c.sel;return[s.g&&s.c!==null,s.s,s.ing.length&&!c.menu.ing,s.m&&(s.m==='none'||s.t)&&(s.m!=='dry'||(s.egg&&s.w)),s.st&&s.ice,s.ga.length,true][c.step]}
 /* The next correct button, for "I don't know" */
@@ -423,7 +426,7 @@ function make(){const c=S.cur,d=BY[c.id],nx=target()==='next';
  <div class="foot">${c.step&&!c.guided?'<button class="back" data-k="back">Back</button>':''}<button class="go ${nx?'hint':''} ${done(c)?'':'dim'}" data-k="next">${c.step===6?(c.guided?'Finish':'Confirm and serve'):c.step===2?'That’s everything':'Next'}</button></div>`}
 function resultView(){const r=result,d=r.d,sh=r.guided||!r.ok;let head,sub,body='';
  if(r.guided){head='Now you’ve seen it';sub=`The ${d.n} will come back in ${r.due-S.q} orders. Try it on your own then.`}
- else if(r.ok){head=r.now?'Mastered':'Correct';sub=r.now?'Two in a row. It will only come back now and then for review.':r.p.m?'Still mastered.':`Get it right once more to master it. It returns in ${r.p.due-S.q} orders.`}
+ else if(r.ok){head=r.now?'Mastered':'Correct';sub=r.now?'Two in a row. It now rests for about '+r.p.iv+' orders.':r.p.m?`Still mastered. It now rests for about ${r.p.iv} orders.`:`Get it right once more to master it. It returns in ${r.p.due-S.q} orders.`}
  else{const w=r.x.R.filter(x=>!x.ok);head='Not quite';sub=`${w.length} ${w.length===1?'thing':'things'} to fix. It returns in ${r.p.due-S.q} orders.`;
   body=`<ul class="fix">${w.map(x=>`<li><b>${x.step}</b><p><s>${esc(x.you)}</s></p><p>${esc(x.want)}</p>${x.why?`<small>${x.why}</small>`:''}</li>`).join('')}</ul>`}
  return`<main class="res ${sh?(r.guided?'gd':'no'):'yes'}"><div class="hero">${svg(finalArt(d),'-10 -24 120 152')}<div><small>${d.n}</small><h1>${head}</h1><p>${sub}</p></div></div><div class="pad">${body}<h2>House spec</h2>${recap(specRows(d))}<p class="tip">${esc(d.t)}</p></div></main><div class="foot"><button class="back" data-k="home">Shelf</button><button class="go" data-k="start">Next order</button></div>`}
@@ -440,9 +443,9 @@ document.addEventListener('click',e=>{const b=e.target.closest('[data-k]');if(b)
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&sheet)act('close')});
 
 /* ---------- Start ---------- */
-try{const l=JSON.parse(localStorage.getItem(KEY));if(valid(l))S=l}catch(e){}
+try{const l=JSON.parse(localStorage.getItem(KEY));if(valid(l))S=rest(l)}catch(e){}
 const hot=window.claude?.hot;hot?.snapshot?.(()=>({S,view:view==='make'?'make':'home'}));
-const boot=h=>{if(valid(h?.S)&&!newer(S,h.S)){S=h.S;if(h.view==='make'&&S.cur)view='make'}render()};
+const boot=h=>{if(valid(h?.S)&&!newer(S,h.S)){S=rest(h.S);if(h.view==='make'&&S.cur)view='make'}render()};
 hot?.ready?hot.ready(boot):boot(hot?.data);
 if(window.claude?.use)(async()=>{try{const[db,user]=await Promise.all([claude.use('db'),claude.use('user')]),id=db&&user&&await user.id();if(!id)return;
  ref=db.doc('data/users/'+id+'/progress');await push();if(view==='home')render();
